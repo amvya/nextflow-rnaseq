@@ -672,21 +672,14 @@ results/
 │   ├── rn_wt_lg_1.json
 │   ├── ...
 │
-├── indexDir/
-│   └── Salmon index files
+├── dge/
+│   └── dge.png
 │
-├── rn_wt_lg_1/
-│   └── Salmon quantification files
+├── dge_plot/
+│   └── dge_plot.png
 │
-├── rn_wt_lg_2/
-│   └── Salmon quantification files
-│
-├── ...
-│
-├── numreads_merged.tsv
-├── quant_metadata.tsv
-├── dge.tsv
-└── dgeplot.png
+├── merge/
+    └── numreads_merged.tsv
 ```
 
 The individual output files have the following purposes:
