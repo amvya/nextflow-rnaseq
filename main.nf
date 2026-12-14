@@ -166,9 +166,15 @@ workflow {
 }
 
 output {
-    plot {}
-    dge {}
-    num_mer {}
+    plot {
+        path 'dge_plot'
+    }
+    dge {
+        path 'dge'
+    }
+    num_mer {
+        path 'merge'
+    }
     reports {
         path 'reports'
     }
