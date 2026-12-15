@@ -1,1 +1,10 @@
+
+#system files
 ._DS_Store
+
+#nextflow files
+.nextflow/
+log/
+reports/
+work/
+*.fastq.gz
