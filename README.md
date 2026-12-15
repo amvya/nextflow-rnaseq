@@ -163,6 +163,7 @@ nextflow-rnaseq/
 └── templates/
     ├── dge.r
     └── dgeplot.py
+```
 
 **Note:** The `reads/` directory contains raw sequencing data and is excluded from Git version control using `.gitignore`. The files must be provided locally before executing the pipeline.
 
