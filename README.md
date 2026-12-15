@@ -68,20 +68,20 @@ The following diagram illustrates the data flow and dependencies between pipelin
                           indexDir
                              |
                              |
-RAW READS                  |
-reads/                     |
-R1 + R2                    |
-   |                       |
-   v                       |
- fastp                     |
-   |                       |
-   +----> HTML reports      |
-   |      JSON reports     |
-   |                       |
-   v                       |
-Filtered FASTQ files       |
-   |                       |
-   +-----------------------+
+RAW READS                    |
+reads/                       |
+R1 + R2                      |
+   |                         | 
+   v                         |  
+ fastp                       |
+   |                         |
+   +----> HTML reports       |
+   |      JSON reports       | 
+   |                         |
+   v                         |
+Filtered FASTQ files         |
+   |                         |
+   +-------------------------+
    |
    v
 Salmon quant
