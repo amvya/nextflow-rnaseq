@@ -96,21 +96,21 @@ Salmon quantmerge         quantMetadata
    |                           |
    v                           v
 numreads_merged.tsv       quant_metadata.tsv
-   |                           |
-   +-------------+-------------+
-                 |
-                 v
-              dge.r
-             DESeq2
-                 |
-                 v
-             dge.tsv
-                 |
-                 v
-            dgeplot.py
-                 |
-                 v
-           dgeplot.png
+                                |
+                                +---- Individual quant.sf files
+                                           |
+                                           v
+                                       dge.r
+                                      DESeq2
+                                           |
+                                           v
+                                        dge.tsv
+                                           |
+                                           v
+                                      dgeplot.py
+                                           |
+                                           v
+                                      dgeplot.png
 ```
 
 The `fastp` and `Salmon quant` processes are executed independently for each of the six biological replicates.
@@ -120,7 +120,7 @@ The quantification results are subsequently processed by two independent branche
 - `Salmon quantmerge` generates the aggregated quantification table.
 - `quantMetadata` generates the sample metadata table.
 
-Both outputs are required by the DESeq2 analysis performed by `dge.r`.
+The DESeq2 analysis uses `quant_metadata.tsv` together with the individual Salmon quantification directories. The `numreads_merged.tsv` table is a separate workflow output and is not read by `dge.r`.
 
 ---
 
@@ -140,32 +140,12 @@ nextflow-rnaseq/
 │   └── powb-salmon.yml
 ├── refs/
 │   └── rn.fna
-├── results/
-│   ├── dge/
-│   │   └── dge.tsv
-│   ├── dge_plot/
-│   │   └── dgeplot.png
-│   ├── merge/
-│   │   └── numreads_merged.tsv
-│   └── reports/
-│       ├── rn_mt_lg_1.html
-│       ├── rn_mt_lg_1.json
-│       ├── rn_mt_lg_2.html
-│       ├── rn_mt_lg_2.json
-│       ├── rn_mt_lg_3.html
-│       ├── rn_mt_lg_3.json
-│       ├── rn_wt_lg_1.html
-│       ├── rn_wt_lg_1.json
-│       ├── rn_wt_lg_2.html
-│       ├── rn_wt_lg_2.json
-│       ├── rn_wt_lg_3.html
-│       └── rn_wt_lg_3.json
 └── templates/
     ├── dge.r
     └── dgeplot.py
 ```
 
-**Note:** The `reads/` directory contains raw sequencing data and is excluded from Git version control using `.gitignore`. The files must be provided locally before executing the pipeline.
+**Note:** The `reads/` directory is used for local input but is not included in the repository. The `.gitignore` file excludes `*.fastq.gz` files. FASTQ files must be provided locally before executing the pipeline.
 
 ### 3.1. Main workflow files
 
@@ -202,10 +182,13 @@ Important configuration elements include:
 | `repNameRegex` | Regular expression used to extract the biological replicate identifier from the R1 FASTQ filename. |
 | `groupNameRegex` | Regular expression used to extract the experimental group identifier from a quantification directory path. |
 | `alpha` | Statistical significance threshold used in DGE analysis and result visualization. |
-| `lfcCutOff` | Minimum absolute log2 fold change required to classify a gene as significantly changed in the volcano plot. |
-| Reference group | Experimental group used as the baseline for the statistical comparison (WT). |
-| Input paths | Locations of sequencing reads and reference sequences. |
-| Output paths | Directories used to store generated analysis results. |
+| `lfcCutOff` | Minimum absolute log2 fold change used to classify a gene as significantly changed in the volcano plot. |
+| `refGroup` | Experimental group used as the baseline for the statistical comparison (`wt`). |
+| `refTrans` | Location of the reference transcript FASTA file. |
+| `reads` | Input pattern for R1 FASTQ files. |
+| `libType` | Salmon library type (`ISR`). |
+| `maxCpus` | Maximum number of CPUs used by the local executor. |
+| Output paths | Output directories configured in the `output` block of `main.nf`. |
 
 The configuration file makes it possible to adjust the analysis parameters and input locations without changing the individual processes or analysis scripts.
 
@@ -213,9 +196,12 @@ The configuration file makes it possible to adjust the analysis parameters and i
 
 Specifies files and directories that should not be tracked by Git.
 
-In particular, the `reads/` directory is excluded because it contains raw sequencing data.
+The current `.gitignore` excludes:
 
-Generated results, temporary files, and execution artifacts can also be excluded to prevent unnecessary files from being stored in the repository.
+- `.DS_Store` files.
+- Nextflow working data and logs, including `.nextflow/`, `log/`, and `work/`.
+- The `reports/` directory.
+- Compressed FASTQ files matching `*.fastq.gz`.
 
 #### `README.md`
 
@@ -225,16 +211,17 @@ Project documentation describing the purpose, structure, requirements, workflow,
 
 ### 3.2. Software environments – `envs/`
 
-The `envs/` directory contains YAML files defining separate software environments for individual pipeline components.
+The `envs/` directory contains YAML files defining software environments for individual pipeline components.
 
 Each environment specifies the software dependencies required by a particular analysis stage.
 
 | File | Software | Purpose |
 |---|---|---|
+| `powb-next.yml` | Nextflow | Workflow orchestration and process management. |
 | `powb-fastp.yml` | fastp | Quality control and filtering of sequencing reads. |
 | `powb-salmon.yml` | Salmon | Reference indexing, transcript quantification, and quantification merging. |
-| `powb-deseq2.yml` | R, DESeq2 | Statistical differential gene expression analysis. |
-| `powb-python.yml` | Python | Visualization of differential expression results. |
+| `powb-deseq2.yml` | R, tximport, DESeq2, apeglm | Statistical differential gene expression analysis. |
+| `powb-python.yml` | Python, NumPy, Polars, Matplotlib | Visualization of differential expression results. |
 
 Separating dependencies into individual environments helps prevent software conflicts and supports reproducibility.
 
@@ -250,21 +237,26 @@ An R script responsible for statistical differential gene expression analysis us
 
 Its main responsibilities include:
 
-- Importing the aggregated quantification table generated by `Salmon quantmerge`.
 - Loading sample metadata generated by `quantMetadata`.
+- Resolving each replicate's `quant.sf` file.
+- Importing transcript counts with tximport.
 - Associating quantification data with the corresponding biological replicates and experimental groups.
 - Defining the experimental design.
 - Setting the wild-type group as the reference group.
+- Filtering transcripts with fewer than 10 counts in at least 2 samples.
 - Performing statistical modeling of gene expression changes.
 - Calculating log2 fold changes (`log2FoldChange`).
 - Calculating adjusted p-values (`padj`) to account for multiple hypothesis testing.
+- Applying apeglm log2 fold-change shrinkage.
 - Exporting the differential expression results.
 
-The script receives the statistical significance threshold (`alpha`), the reference group, the metadata table, and the quantification results as inputs.
+The script receives the statistical significance threshold (`alpha`), the reference group, the metadata table, and the quantification directories as inputs.
+
+Transcripts skipped by DESeq2 are restored in the output with `NA` values.
 
 **Output:**
 
-`results/dge.tsv`
+`dge/dge.tsv`
 
 This file contains the results of the differential gene expression analysis, including expression changes and their statistical significance.
 
@@ -288,9 +280,11 @@ padj <= alpha
 
 The plot allows the identification of genes exhibiting statistically significant upregulation or downregulation in the mutant relative to the wild-type strain.
 
+Missing `padj` values are treated as 1.0, and values below `1e-300` are clipped to avoid infinite values on the plot.
+
 **Output:**
 
-`results/dgeplot.png`
+`dge_plot/dgeplot.png`
 
 The script uses the Python environment defined in `envs/powb-python.yml`.
 
@@ -355,7 +349,7 @@ The individual filename components are described below:
 
 The variable `repName` represents the sample identifier extracted from the R1 FASTQ filename using the `repNameRegex` parameter defined in the configuration file.
 
-The variables `groupName` and `repName` are subsequently extracted from the Salmon quantification directory paths using `groupNameRegex` and `repNameRegex`, respectively.
+The variables `groupName` and `repName` are subsequently extracted from the Salmon quantification directory names using `groupNameRegex` and `repNameRegex`, respectively.
 
 These identifiers are used to associate individual quantification results with their corresponding biological replicates and experimental groups.
 
@@ -368,18 +362,21 @@ These identifiers are used to associate individual quantification results with t
 **Purpose:** Construction of an index of reference transcript sequences.
 
 **Input:**
+
 - Reference FASTA file: `refs/rn.fna`.
 
 **Processing:**
 
 The `Salmon index` process uses the reference FASTA file to construct an index required for transcript quantification.
 
-The resulting index is stored in the directory specified by the pipeline configuration.
+The resulting index is stored in the Nextflow work directory and passed to the quantification processes.
 
 **Output:**
-- `indexDir/` – directory containing the Salmon reference index.
+
+- `indexDir/` – directory containing the Salmon reference index in the Nextflow work directory.
 
 **Software environment:**
+
 - `envs/powb-salmon.yml`
 
 The generated index is reused by all subsequent Salmon quantification processes.
@@ -391,6 +388,7 @@ The generated index is reused by all subsequent Salmon quantification processes.
 **Purpose:** Quality control and filtering of raw paired-end sequencing reads.
 
 **Input:**
+
 - Sample identifier (`repName`).
 - Raw R1 FASTQ file.
 - Raw R2 FASTQ file.
@@ -412,10 +410,12 @@ For each biological replicate:
 - HTML quality control report.
 - JSON quality control report.
 
-Quality control reports are stored in:
+The filtered FASTQ files are process outputs used by Salmon quantification. They are not published as top-level output files.
+
+Quality control reports are published in:
 
 ```text
-results/reports/
+reports/
 ```
 
 Example report filenames:
@@ -428,6 +428,7 @@ rn_wt_lg_1.json
 The HTML report provides a human-readable summary of quality control results, while the JSON report contains machine-readable statistics.
 
 **Software environment:**
+
 - `envs/powb-fastp.yml`
 
 The filtered FASTQ files are passed to the Salmon quantification process.
@@ -439,6 +440,7 @@ The filtered FASTQ files are passed to the Salmon quantification process.
 **Purpose:** Transcript quantification based on filtered RNA-Seq reads.
 
 **Input:**
+
 - Sample identifier (`repName`).
 - Filtered R1 FASTQ file.
 - Filtered R2 FASTQ file.
@@ -457,16 +459,17 @@ Each sample is processed independently.
 - Individual Salmon quantification directories.
 - Quantification files, including `quant.sf`.
 
-Example directory:
+Example directory name:
 
 ```text
-results/rn_wt_lg_1/
+rn_wt_lg_1
 ```
 
-**Software environment:**
-- `envs/powb-salmon.yml`
+The quantification directories are created in the Nextflow work directory. They are used as input by both `Salmon quantmerge` and `quantMetadata`, and are also passed to the DESeq2 process. They are not published as top-level output directories.
 
-The generated quantification directories are used as input by both `Salmon quantmerge` and `quantMetadata`.
+**Software environment:**
+
+- `envs/powb-salmon.yml`
 
 ---
 
@@ -475,6 +478,7 @@ The generated quantification directories are used as input by both `Salmon quant
 **Purpose:** Aggregation of transcript quantification results from all biological replicates.
 
 **Input:**
+
 - Sorted list of directories generated by `Salmon quant`.
 
 **Processing:**
@@ -486,15 +490,16 @@ This provides a unified representation of transcript quantification across all s
 **Output:**
 
 ```text
-results/numreads_merged.tsv
+merge/numreads_merged.tsv
 ```
 
-The resulting TSV file contains aggregated read quantification values for the reference transcripts.
+The resulting TSV file contains aggregated `NumReads` values for the reference transcripts.
 
 **Software environment:**
+
 - `envs/powb-salmon.yml`
 
-The merged quantification table is passed to the `dge.r` script for downstream statistical analysis.
+The merged quantification table is published as a workflow output. It is not passed to the `dge.r` script.
 
 ---
 
@@ -503,6 +508,7 @@ The merged quantification table is passed to the `dge.r` script for downstream s
 **Purpose:** Generation of sample metadata required for differential gene expression analysis.
 
 **Input:**
+
 - Paths to all directories generated by `Salmon quant`.
 
 **Processing:**
@@ -518,9 +524,7 @@ The extracted information is combined with the corresponding quantification dire
 
 **Output:**
 
-```text
-results/quant_metadata.tsv
-```
+The process creates `quant_metadata.tsv` in its Nextflow work directory. This file is passed to `dge.r` but is not published as a separate top-level output.
 
 The resulting TSV file contains the following columns:
 
@@ -541,10 +545,11 @@ This file is passed to `dge.r` as an input for the statistical analysis.
 **Purpose:** Identification of statistically significant differences in gene expression between the mutant and wild-type groups.
 
 **Input:**
+
 - Significance threshold (`alpha`).
 - Reference experimental group (`wt`).
 - Metadata table (`quant_metadata.tsv`).
-- Aggregated quantification table (`numreads_merged.tsv`).
+- Individual Salmon quantification directories.
 
 **Processing:**
 
@@ -552,15 +557,18 @@ The `dge.r` script performs statistical analysis using the R package **DESeq2**.
 
 The analysis involves:
 
-1. Importing the aggregated quantification data.
-2. Loading sample metadata.
-3. Associating samples with their corresponding experimental groups.
-4. Defining the experimental design.
-5. Setting the wild-type group as the reference.
-6. Estimating differences in gene expression between the experimental groups.
-7. Calculating log2 fold changes.
-8. Calculating adjusted p-values.
-9. Exporting the statistical results.
+1. Loading sample metadata.
+2. Resolving each replicate's `quant.sf` file.
+3. Importing transcript counts with tximport.
+4. Associating samples with their corresponding experimental groups.
+5. Defining the experimental design.
+6. Setting the wild-type group as the reference.
+7. Filtering transcripts with fewer than 10 counts in at least 2 samples.
+8. Estimating differences in gene expression between the experimental groups.
+9. Calculating log2 fold changes.
+10. Calculating adjusted p-values.
+11. Applying apeglm log2 fold-change shrinkage.
+12. Exporting the statistical results.
 
 The main experimental comparison is:
 
@@ -598,12 +606,13 @@ are considered statistically significant.
 **Output:**
 
 ```text
-results/dge.tsv
+dge/dge.tsv
 ```
 
 This file contains the differential gene expression results and serves as input for the visualization stage.
 
 **Software environment:**
+
 - `envs/powb-deseq2.yml`
 
 ---
@@ -613,7 +622,8 @@ This file contains the differential gene expression results and serves as input 
 **Purpose:** Graphical representation of differential gene expression results.
 
 **Input:**
-- Differential expression results (`results/dge.tsv`).
+
+- Differential expression results (`dge/dge.tsv`).
 - `lfcCutOff` – minimum absolute log2 fold change threshold.
 - `alpha` – adjusted p-value significance threshold.
 
@@ -644,10 +654,11 @@ The plot distinguishes between:
 **Output:**
 
 ```text
-results/dgeplot.png
+dge_plot/dgeplot.png
 ```
 
 **Software environment:**
+
 - `envs/powb-python.yml`
 
 ---
@@ -659,7 +670,7 @@ The pipeline requires the following input files and directories:
 | Input | Description |
 |---|---|
 | `refs/rn.fna` | Reference FASTA sequences used to construct the Salmon index. |
-| `reads/*.fastq.gz` | Raw paired-end sequencing reads. |
+| `reads/*.fastq.gz` | Raw paired-end sequencing reads supplied locally. |
 | `envs/*.yml` | Software environment definitions. |
 | `templates/dge.r` | R script for differential expression analysis. |
 | `templates/dgeplot.py` | Python script for result visualization. |
@@ -680,33 +691,26 @@ The FASTQ filenames must follow the naming convention described in Section 4.
 
 ## 7. Output Structure
 
-The pipeline generates intermediate and final results in the `results/` directory.
-
-The expected output organization is:
+The workflow publishes its main outputs in directories configured by the `output` block in `main.nf`. These are written relative to the workflow launch directory.
 
 ```text
-results/
-│
-├── reports/
-│   ├── rn_wt_lg_1.html
-│   ├── rn_wt_lg_1.json
-│   ├── ...
-│
-├── indexDir/
-│   └── Salmon index files
-│
-├── rn_wt_lg_1/
-│   └── Salmon quantification files
-│
-├── rn_wt_lg_2/
-│   └── Salmon quantification files
-│
-├── ...
-│
-├── numreads_merged.tsv
-├── quant_metadata.tsv
-├── dge.tsv
+dge_plot/
 └── dgeplot.png
+
+dge/
+└── dge.tsv
+
+merge/
+└── numreads_merged.tsv
+
+reports/
+├── rn_wt_lg_1.html
+├── rn_wt_lg_1.json
+├── ...
+├── rn_mt_lg_3.html
+├── rn_mt_lg_3.json
+├── report.html
+└── timeline.html
 ```
 
 The individual output files have the following purposes:
@@ -715,14 +719,13 @@ The individual output files have the following purposes:
 |---|---|
 | `reports/*.html` | Human-readable fastp quality control reports. |
 | `reports/*.json` | Machine-readable fastp quality control reports. |
-| `indexDir/` | Salmon reference transcript index. |
-| Individual quantification directories | Salmon transcript quantification results for each biological replicate. |
-| `numreads_merged.tsv` | Aggregated quantification table generated by Salmon quantmerge. |
-| `quant_metadata.tsv` | Sample metadata table generated by quantMetadata. |
-| `dge.tsv` | Differential gene expression results generated by DESeq2. |
-| `dgeplot.png` | Volcano plot generated from the DGE results. |
+| `merge/numreads_merged.tsv` | Aggregated `NumReads` table generated by Salmon quantmerge. |
+| `dge/dge.tsv` | Differential gene expression results generated by DESeq2. |
+| `dge_plot/dgeplot.png` | Volcano plot generated from the DGE results. |
+| `reports/report.html` | Nextflow execution report. |
+| `reports/timeline.html` | Nextflow execution timeline. |
 
-The exact names of intermediate files and directories may depend on the implementation and configuration of the workflow.
+The Salmon index and individual quantification directories are created in Nextflow work directories and are not published as top-level output directories. `quant_metadata.tsv` is also created in a process work directory and is not published as a top-level output.
 
 ---
 
@@ -735,12 +738,14 @@ The most important parameters are described below.
 | Parameter | Function |
 |---|---|
 | `repNameRegex` | Extracts the sample identifier from the R1 FASTQ filename. |
-| `groupNameRegex` | Extracts the experimental group identifier from the quantification directory path. |
+| `groupNameRegex` | Extracts the experimental group identifier from the quantification directory name. |
 | `alpha` | Defines the adjusted p-value threshold for statistical significance. |
 | `lfcCutOff` | Defines the minimum absolute log2 fold change used to highlight genes in the volcano plot. |
-| Reference group | Specifies the baseline experimental group for the DGE comparison. |
-| Input paths | Specify the locations of reference sequences and raw sequencing data. |
-| Output paths | Specify where pipeline results are stored. |
+| `refGroup` | Specifies the baseline experimental group for the DGE comparison (`wt`). |
+| `refTrans` | Specifies the reference transcript FASTA file. |
+| `libType` | Specifies the Salmon library type (`ISR`). |
+| `reads` | Specifies the R1 FASTQ input pattern. |
+| `maxCpus` | Specifies the maximum CPU count for the local executor. |
 
 Centralized parameter management improves workflow maintainability and allows the pipeline to be reused with different datasets.
 
@@ -757,7 +762,9 @@ The pipeline uses the following software and technologies:
 | Salmon | Reference indexing and transcript quantification. |
 | Salmon quantmerge | Aggregation of quantification results. |
 | R | Statistical analysis environment. |
+| tximport | Import of Salmon quantification results into R. |
 | DESeq2 | Differential gene expression analysis. |
+| apeglm | Shrinkage of log2 fold-change estimates. |
 | Python | Visualization of differential expression results. |
 | Conda | Software dependency and environment management. |
 | Git | Source code version control. |
@@ -781,7 +788,7 @@ nextflow run main.nf
 Before execution, ensure that:
 
 1. Nextflow is installed and available in the system environment.
-2. Conda is installed if the pipeline uses Conda-managed environments.
+2. Conda is installed and available for the process environments.
 3. All required FASTQ files are present in `reads/`.
 4. The reference FASTA file is available at `refs/rn.fna`.
 5. The paths and parameters in `nextflow.config` are correctly configured.
@@ -789,7 +796,12 @@ Before execution, ensure that:
 
 The workflow then executes the processes according to their defined dependencies.
 
-**Note:** The exact execution options depend on the Nextflow configuration and the environment setup implemented in `main.nf` and `nextflow.config`.
+The configuration enables the Nextflow execution report and timeline at:
+
+```text
+reports/report.html
+reports/timeline.html
+```
 
 ---
 
@@ -799,9 +811,9 @@ Reproducibility is supported through the use of Nextflow and separate Conda envi
 
 Nextflow manages process execution and dependencies between pipeline stages, while the YAML environment definitions specify the software dependencies required by individual components.
 
-The `.gitignore` file prevents raw sequencing data and unnecessary generated files from being committed to the repository.
+The `.gitignore` file excludes compressed FASTQ files and Nextflow execution artifacts from Git tracking.
 
-This approach keeps the repository focused on source code, configuration files, analysis scripts, reference data, and documentation.
+This approach keeps raw sequencing data and generated execution files out of the repository while retaining the workflow source code, configuration files, analysis scripts, and reference data.
 
 For improved reproducibility, software versions and pipeline configuration should be maintained and documented alongside the source code.
 
